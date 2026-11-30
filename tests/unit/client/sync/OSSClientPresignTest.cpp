@@ -10,6 +10,8 @@
 #include "src/internal/sync/ClientImpl.h"
 
 #include <chrono>
+#include <cstring>
+#include <limits>
 #include <sstream>
 
 namespace alibabacloud {
@@ -626,6 +628,199 @@ TEST_F(OSSClientPresignTest, presignGetObject_WithExpiration) {
     opts.setExpiration(std::time(nullptr) + 3600);
     auto result = client.presign(request, &opts);
     EXPECT_TRUE(result.has_value());
+}
+
+// Tests for the V4 presign expiration limit
+
+TEST_F(OSSClientPresignTest, presignPutObject_expirationOverV4Limit) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::PutObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpirationDuration(std::chrono::hours(24 * 8));
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_FALSE(outcome.has_value());
+    EXPECT_EQ(ClientErrorCode::ArgumentInvalid, outcome.error().getErrorCode());
+    EXPECT_NE(std::string::npos, outcome.error().getMessage().find("604800"));
+}
+
+TEST_F(OSSClientPresignTest, presignGetObject_expirationOverV4LimitByTimestamp) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::GetObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpiration(std::time(nullptr) + 8 * 24 * 60 * 60);
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_FALSE(outcome.has_value());
+    EXPECT_EQ(ClientErrorCode::ArgumentInvalid, outcome.error().getErrorCode());
+}
+
+TEST_F(OSSClientPresignTest, presignHeadObject_expirationOverV4Limit) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::HeadObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpirationDuration(std::chrono::hours(24 * 8));
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_FALSE(outcome.has_value());
+    EXPECT_EQ(ClientErrorCode::ArgumentInvalid, outcome.error().getErrorCode());
+}
+
+TEST_F(OSSClientPresignTest, presignUploadPart_expirationOverV4Limit) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::UploadPartRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+    request.setUploadId("test-upload-id");
+    request.setPartNumber(1);
+
+    models::PresignOptions options;
+    options.setExpirationDuration(std::chrono::hours(24 * 8));
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_FALSE(outcome.has_value());
+    EXPECT_EQ(ClientErrorCode::ArgumentInvalid, outcome.error().getErrorCode());
+}
+
+TEST_F(OSSClientPresignTest, presignPutObject_expirationEqualToV4Limit) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::PutObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpirationDuration(std::chrono::seconds(7 * 24 * 60 * 60));
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_TRUE(outcome.has_value());
+
+    const auto& url = outcome.value().getUrl();
+    auto pos = url.find("x-oss-expires=");
+    ASSERT_NE(std::string::npos, pos);
+    auto expires = std::stol(url.substr(pos + std::strlen("x-oss-expires=")));
+    EXPECT_LE(expires, 7 * 24 * 60 * 60);
+    EXPECT_GT(expires, 7 * 24 * 60 * 60 - 60);
+}
+
+TEST_F(OSSClientPresignTest, presignGetObject_expirationOverV4LimitWithV1Signature) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.signatureVersion = "v1";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::GetObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpirationDuration(std::chrono::hours(24 * 8));
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_TRUE(outcome.has_value());
+    EXPECT_NE(std::string::npos, outcome.value().getUrl().find("Expires="));
+}
+
+TEST_F(OSSClientPresignTest, presignGetObject_expirationInPast) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::GetObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpiration(std::time(nullptr) - 3600);
+
+    // An expiration earlier than the signing time is left to the service to reject.
+    auto outcome = client.presign(request, &options);
+    ASSERT_TRUE(outcome.has_value());
+    EXPECT_NE(std::string::npos, outcome.value().getUrl().find("x-oss-expires=-"));
+}
+
+TEST_F(OSSClientPresignTest, presignPutObject_expirationZeroUsesSignerDefault) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::PutObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpiration(0);
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_TRUE(outcome.has_value());
+    EXPECT_NE(std::string::npos, outcome.value().getUrl().find("x-oss-expires=900"));
+}
+
+TEST_F(OSSClientPresignTest, presignPutObject_expirationMaxTimeT) {
+    ClientConfiguration config = ClientConfiguration::loadDefault();
+    config.region = "cn-hangzhou";
+    config.credentialsProvider = std::make_shared<StaticCredentialsProvider>("ak", "sk");
+    config.httpTransport = mockTransport;
+
+    OSSClient client(config);
+
+    models::PutObjectRequest request;
+    request.setBucket("test-bucket");
+    request.setKey("test-key");
+
+    models::PresignOptions options;
+    options.setExpiration(std::numeric_limits<std::time_t>::max());
+
+    auto outcome = client.presign(request, &options);
+    ASSERT_FALSE(outcome.has_value());
+    EXPECT_EQ(ClientErrorCode::ArgumentInvalid, outcome.error().getErrorCode());
 }
 
 } // namespace oss2

@@ -15,6 +15,9 @@ namespace models {
  *
  * Controls the expiration time for the generated presigned URL.
  * When expiration is 0 (default), the signer uses a 15-minute default.
+ * With the V4 signature, the expiration must stay within 7 days of the signing
+ * time; presigning with a longer period returns an ArgumentInvalid error. The V1
+ * signature has no such limit.
  */
 class ALIBABACLOUD_OSS_API PresignOptions final {
   public:
