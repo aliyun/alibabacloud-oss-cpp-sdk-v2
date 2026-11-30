@@ -11,11 +11,19 @@
 #include "src/utils/Utils.h"
 
 #include <cstring>
+#include <ctime>
 #include <set>
 
 namespace alibabacloud {
 namespace oss2 {
 namespace internal {
+
+namespace {
+
+// The longest validity period an OSS V4 presigned URL may carry, in seconds.
+constexpr std::time_t kMaxPresignV4Duration = 7 * 24 * 60 * 60;
+
+} // namespace
 
 ClientImpl::ClientImpl(const struct ClientConfiguration& config, const ClientOptionsFns& fns)
     : disableState_(std::make_shared<DisableState>()), executor_(config.executor) {
@@ -175,6 +183,16 @@ PresignInnerResult ClientImpl::Presign(const OperationInput& input, const Operat
         if (isV4) {
             for (const auto& k : options_.additionalHeaders) {
                 additionalKeys.emplace(k);
+            }
+
+            const auto validDuration =
+                context.signingContext.expirationInEpoch - context.signingContext.signTimeInEpoch;
+
+            // Reject a V4 presigned URL whose validity period is longer than seven days.
+            if (validDuration > kMaxPresignV4Duration) {
+                updateError(context, ClientErrorCode::ArgumentInvalid, "ArgumentInvalid",
+                            "Presign expiration should not be greater than 604800 seconds (seven days).");
+                break;
             }
         }
 
