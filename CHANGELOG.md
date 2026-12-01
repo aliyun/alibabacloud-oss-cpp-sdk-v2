@@ -1,5 +1,13 @@
 # ChangeLog - Alibaba Cloud OSS SDK for C++ v2
 
+## Version: 0.2.1 Date: 2026-12-01
+### Changes
+- Fix: Escape object keys outside the XML 1.0 charset
+- Fix: Set Content-MD5 for process_object and async_process_object requests
+- Fix: Check curl_multi_add_handle return value
+- Update: Limit V4 presign expiration to seven days
+
+
 ## Version: 0.2.0 Date: 2026-09-03
 ### Changes
 - Feature: Add agentic bucket
